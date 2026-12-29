@@ -8,20 +8,20 @@
 // Chassis constructor
 ez::Drive chassis(
     // These are your drive motors, the first motor is used for sensing!
-    {-5, -6, -7, -8},  // Left Chassis Ports (negative port will reverse it!)
-    {11, 15, 16, 17},  // Right Chassis Ports (negative port will reverse it!)
+    {-18, -17},  // Left Chassis Ports (negative port will reverse it!)
+    {20,19},  // Right Chassis Ports (negative port will reverse it!)
 
-    21,      // IMU Port
-    4.125,   // Wheel Diameter (Remember, 4" wheels without screw holes are actually 4.125!)
-    420.0);  // Wheel RPM = cartridge * (motor gear / wheel gear)
+    14,      // IMU Port
+    2.75,   // Wheel Diameter (Remember, 4" wheels without screw holes are actually 4.125!)
+    450.0);  // Wheel RPM = cartridge * (motor gear / wheel gear)
 
 // Uncomment the trackers you're using here!
 // - `8` and `9` are smart ports (making these negative will reverse the sensor)
 //  - you should get positive values on the encoders going FORWARD and RIGHT
 // - `2.75` is the wheel diameter
 // - `4.0` is the distance from the center of the wheel to the center of the robot
-// ez::tracking_wheel horiz_tracker(8, 2.75, 4.0);  // This tracking wheel is perpendicular to the drive wheels
-// ez::tracking_wheel vert_tracker(9, 2.75, 4.0);   // This tracking wheel is parallel to the drive wheels
+ ez::tracking_wheel horiz_tracker(11, 2, 4.0);  // This tracking wheel is perpendicular to the drive wheels
+ ez::tracking_wheel vert_tracker(12, 2, 4.0);   // This tracking wheel is parallel to the drive wheels
 
 /**
  * Runs initialization code. This occurs as soon as the program is started.
@@ -242,20 +242,86 @@ void ez_template_extras() {
 void opcontrol() {
   // This is preference to what you like to drive on
   chassis.drive_brake_set(MOTOR_BRAKE_COAST);
+  cascade.set_brake_mode(E_MOTOR_BRAKE_HOLD);
+  DR2B.set_brake_mode(E_MOTOR_BRAKE_HOLD);
+  toggle.set_brake_mode(E_MOTOR_BRAKE_HOLD);
+
+  
+  cascade.tare_position();
+  DR2B.tare_position();
+
+  bool claw_state = false;
+  bool toggle_piston_state = false;
+  bool toggle_state = false;
+  bool move_cuppin_state = false;
 
   while (true) {
-    // Gives you some extras to make EZ-Template ezier
-    ez_template_extras();
+    ez_template_extras(); // Cho phép bấm B+DOWN test auton và X chỉnh PID
 
-    chassis.opcontrol_tank();  // Tank control
-    // chassis.opcontrol_arcade_standard(ez::SPLIT);   // Standard split arcade
-    // chassis.opcontrol_arcade_standard(ez::SINGLE);  // Standard single arcade
-    // chassis.opcontrol_arcade_flipped(ez::SPLIT);    // Flipped split arcade
-    // chassis.opcontrol_arcade_flipped(ez::SINGLE);   // Flipped single arcade
+    // Lái robot kiểu Split Arcade (cần trái tiến/lùi, cần phải quay)
+  chassis.opcontrol_arcade_standard(ez::SPLIT);
 
-    // . . .
-    // Put more user control code here!
-    // . . .
+  // --- LÁI ROBOT (SPLIT ARCADE) CÓ DEADZONE CHỐNG TRÔI ---
+  int deadzone = 45; // Chỉnh tăng lên 20 hoặc 25 nếu tay cầm trôi nặng hơn
+
+  int forward = master.get_analog(ANALOG_LEFT_Y);  // Cần trái: tiến / lùi
+
+
+  // Nếu giá trị nhỏ hơn deadzone thì ép về 0 (đứng yên tuyệt đối)
+  if (std::abs(forward) < deadzone) forward = 0;
+
+
+
+    // --- 1. CASCADE (L1 / L2) ---
+    if (master.get_digital(DIGITAL_L1)) {
+      cascade.move(127);
+    } else if (master.get_digital(DIGITAL_L2)) {
+      cascade.move(-127);
+    } else {
+      cascade.brake();
+    }
+
+    // --- 2. DR2B (R1 / R2) ---
+    if (master.get_digital(DIGITAL_R1)) {
+      DR2B.move(127);
+    } else if (master.get_digital(DIGITAL_R2)) {
+      DR2B.move(-60);
+    } else {
+      DR2B.brake();
+    }
+
+    // --- 3. CLAW (Y) ---
+    if (master.get_digital_new_press(DIGITAL_B)) {
+      claw_state = !claw_state;
+      claw.set_value(claw_state);
+    }
+
+    if (master.get_digital_new_press(DIGITAL_X)) {
+      move_cuppin_state = !move_cuppin_state;
+      move_cuppin.set_value(move_cuppin_state);
+    }
+
+    // --- 4. BLOCK (DOWN) ---
+    if (master.get_digital_new_press(DIGITAL_UP)) {
+      toggle_piston_state = !toggle_piston_state;
+      toggle_piston.set_value(toggle_piston_state);
+    }
+
+    // --- 5. TOGGLE (RIGHT - tự dừng khi thấy màu đỏ) ---
+    if (master.get_digital_new_press(DIGITAL_DOWN)) {
+      toggle_state = !toggle_state;
+    }
+
+    double hue = toggle_sensor.get_hue();
+    int proximity = toggle_sensor.get_proximity();
+    bool is_red = (proximity > 100) && (hue < 20 || hue > 340);
+    // bool is_blue = (proximity > 100) && (hue > 190 && hue < 250);
+
+    if (toggle_state && !is_red) {
+      toggle.move(78);
+    } else {
+      toggle.brake();
+    }
 
     pros::delay(ez::util::DELAY_TIME);  // This is used for timer calculations!  Keep this ez::util::DELAY_TIME
   }
